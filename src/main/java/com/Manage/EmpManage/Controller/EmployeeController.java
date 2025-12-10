@@ -1,7 +1,11 @@
 package com.Manage.EmpManage.Controller;
+
 import com.Manage.EmpManage.Service.IEmployeeService;
 import com.Manage.EmpManage.dto.EmployeeDto;
 import com.Manage.EmpManage.dto.RegisterEmployeeDto;
+import com.Manage.EmpManage.dto.LoginRequest;
+import com.Manage.EmpManage.dto.LoginResponse;
+import com.Manage.EmpManage.jwt.JwtUtils;
 import jakarta.annotation.security.PermitAll;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -14,16 +18,16 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/Employee/api")
@@ -34,73 +38,89 @@ public class EmployeeController {
 
     private final IEmployeeService empservice;
     private final AuthenticationManager authenticationManager;
+    private final JwtUtils jwtUtils;
 
+    // ----- Protected APIs -----
 
     @PreAuthorize("hasRole('ADMIN')")
     @GetMapping("/all")
     public ResponseEntity<?> getAllEmp(@AuthenticationPrincipal UserDetails userDetails) {
-        String username = userDetails.getUsername();  // typically email or login name
-        String message = "Hello Admin " + username + ", here are all employees.";
+        String username = (userDetails != null) ? userDetails.getUsername() : "unknown";
 
         List<EmployeeDto> employees = empservice.getAll();
 
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("message", message);
+        response.put("message", "Hello Admin " + username + ", here are all employees.");
         response.put("data", employees);
 
         return ResponseEntity.ok(response);
-
     }
-
 
     @PreAuthorize("hasRole('USER')")
     @GetMapping("/user")
-    public String userEndpoint() {
-        return "Hello, USER!";
+    public ResponseEntity<?> userEndpoint(@AuthenticationPrincipal UserDetails userDetails) {
+        return ResponseEntity.ok(
+                Map.of("message", "Hello, USER!", "user", userDetails != null ? userDetails.getUsername() : null)
+        );
     }
-
 
     @PreAuthorize("hasRole('ADMIN')")
     @GetMapping("/admin")
-    public String adminEndpoint() {
-        return "Hello, ADMIN!";
+    public ResponseEntity<?> adminEndpoint(@AuthenticationPrincipal UserDetails userDetails) {
+        return ResponseEntity.ok(
+                Map.of("message", "Hello, ADMIN!", "user", userDetails != null ? userDetails.getUsername() : null)
+        );
     }
 
+    // ----- Public APIs -----
 
     @PermitAll
     @PostMapping("/register")
-    public ResponseEntity<String> createEmp(@Valid @RequestBody RegisterEmployeeDto dto) {
+    public ResponseEntity<?> createEmp(@Valid @RequestBody RegisterEmployeeDto dto) {
         empservice.create(dto);
         log.info("User registered successfully: {}", dto.getEmail());
-        return ResponseEntity.ok("Employee registered successfully");
+        return ResponseEntity.ok(Map.of("message", "Employee registered successfully"));
     }
 
-    @GetMapping("/logout")
-    public ResponseEntity<String> logout(HttpServletRequest request, HttpServletResponse response, Authentication authentication) {
-        if (authentication != null) {
-            new SecurityContextLogoutHandler().logout(request, response, authentication);
-            return ResponseEntity.ok("User " + authentication.getName() + " logged out successfully.");
-        } else {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("No user is currently logged in.");
-        }
-    }
-
+    // JWT login: returns token + roles. This is your MAIN login now.
     @PermitAll
-    @PostMapping("/login")
-    public ResponseEntity<String> login(@RequestBody RegisterEmployeeDto dto) {
+    @PostMapping("/signin")
+    public ResponseEntity<?> authenticateUser(@RequestBody LoginRequest loginRequest) {
         try {
             Authentication authentication = authenticationManager.authenticate(
-                    new UsernamePasswordAuthenticationToken(dto.getEmail(), dto.getPassword())
+                    new UsernamePasswordAuthenticationToken(
+                            loginRequest.getUsername(), // email or username
+                            loginRequest.getPassword()
+                    )
             );
-            SecurityContextHolder.getContext().setAuthentication(authentication);
-            log.info("Login successful for {}", dto.getEmail());
-            return ResponseEntity.ok("Login successful for " + dto.getEmail());
-        } catch (Exception e) {
-            log.error("Login failed for {}: {}", dto.getEmail(), e.getMessage());
-            return ResponseEntity.status(401).body("Invalid credentials");
-        }
 
+            SecurityContextHolder.getContext().setAuthentication(authentication);
+
+            UserDetails userDetails = (UserDetails) authentication.getPrincipal();
+
+            String jwtToken = jwtUtils.generateToken(userDetails.getUsername());
+
+            List<String> roles = userDetails.getAuthorities().stream()
+                    .map(item -> item.getAuthority())
+                    .collect(Collectors.toList());
+
+            LoginResponse response = new LoginResponse(userDetails.getUsername(), roles, jwtToken);
+
+            return ResponseEntity.ok(response);
+
+        } catch (AuthenticationException exception) {
+            log.warn("Bad credentials for {} : {}", loginRequest.getUsername(), exception.getMessage());
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("message", "Bad credentials");
+            map.put("status", false);
+            return new ResponseEntity<>(map, HttpStatus.UNAUTHORIZED);
+        }
     }
 
+    // For JWT apps, "logout" is basically client-side (drop token). This is just info.
+    @GetMapping("/logout")
+    public ResponseEntity<?> logout(HttpServletRequest request, HttpServletResponse response) {
+        // with stateless JWT, server doesn't track sessions; client must delete token
+        return ResponseEntity.ok(Map.of("message", "For JWT logout, just discard the token on client side."));
+    }
 }
-

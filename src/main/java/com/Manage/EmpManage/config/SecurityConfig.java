@@ -1,6 +1,9 @@
+
 package com.Manage.EmpManage.config;
 
 import com.Manage.EmpManage.Service.EmployeeServiceImp;
+import com.Manage.EmpManage.jwt.AuthEntryPointJwt;
+import com.Manage.EmpManage.jwt.AuthTokenFilter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,9 +15,9 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 @Configuration
 @EnableWebSecurity
@@ -24,8 +27,8 @@ public class SecurityConfig {
 
     private final EmployeeServiceImp employeeService;
     private final PasswordEncoder passwordEncoder;
-
-
+    private final AuthTokenFilter authTokenFilter;
+    private final AuthEntryPointJwt authEntryPointJwt;
 
     @Bean
     public DaoAuthenticationProvider authenticationProvider() {
@@ -44,20 +47,19 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
+                .exceptionHandling(ex -> ex.authenticationEntryPoint(authEntryPointJwt))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/Employee/api/register", "/Employee/api/login", "/error").permitAll()
+                        .requestMatchers("/Employee/api/register", "/Employee/api/signin", "/error").permitAll()
                         .requestMatchers("/Employee/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/Employee/api/user/**").hasAnyRole("USER", "ADMIN")
                         .anyRequest().authenticated()
-                )
-                .formLogin(Customizer.withDefaults())
-                .logout(logout -> logout.permitAll())
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED));
+                );
 
-        return http.authenticationProvider(authenticationProvider()).build();
+
+        http.authenticationProvider(authenticationProvider());
+        http.addFilterBefore(authTokenFilter, UsernamePasswordAuthenticationFilter.class);
+
+        return http.build();
     }
 }
-
-
-
-
